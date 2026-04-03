@@ -1,0 +1,217 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <title>JS AUTH | SECURE LINK</title>
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/otpauth/9.1.2/otpauth.umd.min.js"></script>
+    <style>
+        :root {
+            --bg: #0a0a0c;
+            --card: #121215;
+            --blue: #00a3ff;
+            --red: #ff4b4b;
+            --green: #00ff88;
+            --text-main: #ffffff;
+            --text-dim: #666;
+            --border: #1f1f23;
+        }
+
+        body {
+            background-color: var(--bg);
+            color: var(--text-main);
+            font-family: 'Segoe UI', Arial, sans-serif;
+            margin: 0;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            height: 100vh;
+        }
+
+        .window {
+            width: 420px;
+            height: 650px;
+            background: var(--card);
+            border-radius: 12px;
+            display: flex;
+            flex-direction: column;
+            border: 1px solid var(--border);
+            box-shadow: 0 30px 60px rgba(0,0,0,0.8);
+            position: relative;
+        }
+
+        .header { padding: 20px; text-align: center; border-bottom: 1px solid var(--border); }
+        .header h1 { margin: 0; font-size: 22px; color: var(--blue); letter-spacing: 3px; }
+
+        .input-section { padding: 20px; background: #0e0e11; border-bottom: 1px solid var(--border); }
+        input {
+            width: 100%; padding: 12px; background: #1a1a1e; border: 1px solid var(--border);
+            border-radius: 6px; color: white; margin-bottom: 10px; box-sizing: border-box; outline: none;
+        }
+        input:focus { border-color: var(--blue); }
+
+        .btn-connect {
+            width: 100%; padding: 12px; background: var(--blue); border: none;
+            color: white; font-weight: bold; border-radius: 6px; cursor: pointer; text-transform: uppercase;
+        }
+
+        .list { flex-grow: 1; overflow-y: auto; }
+
+        .item { display: flex; align-items: center; padding: 18px 20px; border-bottom: 1px solid var(--border); position: relative; }
+        .item:hover { background: #16161a; }
+
+        .icon-box { width: 44px; height: 44px; background: #252529; border-radius: 10px; margin-right: 15px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+        .icon-box img { width: 100%; height: 100%; object-fit: cover; }
+
+        .info { flex-grow: 1; cursor: pointer; }
+        .info h3 { margin: 0; font-size: 17px; }
+        .info p { margin: 2px 0 0; font-size: 11px; color: var(--text-dim); }
+
+        .otp-box { text-align: right; min-width: 100px; cursor: pointer; }
+        .otp-val { font-family: monospace; font-size: 24px; font-weight: bold; color: var(--blue); }
+
+        /* THE LOADING BAR (GOING UP) */
+        .track { width: 100%; height: 4px; background: #1a1a1e; margin-top: 6px; border-radius: 2px; overflow: hidden; }
+        .fill { height: 100%; background: var(--blue); width: 0%; transition: width 1s linear; }
+
+        .trash { margin-left: 15px; cursor: pointer; color: #333; font-size: 18px; transition: 0.2s; }
+        .trash:hover { color: var(--red); }
+
+        /* MODAL */
+        .overlay { position: absolute; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.85); display: none; justify-content: center; align-items: center; z-index: 100; border-radius: 12px; }
+        .modal { background: #1a1a1e; padding: 30px; border-radius: 12px; text-align: center; width: 75%; border: 1px solid #333; }
+        .m-btns { display: flex; gap: 10px; margin-top: 20px; }
+        .btn { flex: 1; padding: 12px; border-radius: 6px; border: none; cursor: pointer; font-weight: bold; }
+        .yes { background: var(--red); color: white; }
+        .no { background: #333; color: white; }
+
+        #toast { position: fixed; bottom: 30px; left: 50%; transform: translateX(-50%); background: var(--blue); color: white; padding: 10px 20px; border-radius: 20px; display: none; z-index: 200; }
+    </style>
+</head>
+<body>
+
+<div class="window">
+    <div class="header"><h1>JS AUTH</h1></div>
+
+    <div class="input-section">
+        <input type="text" id="nameIn" placeholder="Website (e.g. Roblox, Discord)">
+        <input type="text" id="keyIn" placeholder="Paste Setup Key (Letters/Numbers)">
+        <button class="btn-connect" onclick="connect()">CONNECT</button>
+    </div>
+
+    <div class="list" id="uiList"></div>
+
+    <div id="modalOverlay" class="overlay">
+        <div class="modal">
+            <h2 style="margin:0 0 10px; font-size:18px;">Are you sure?</h2>
+            <p style="color:#777; font-size:13px;">This will disconnect the account from JS Auth.</p>
+            <div class="m-btns">
+                <button class="btn yes" id="confirmYes">YES</button>
+                <button class="btn no" onclick="hideModal()">NO</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<div id="toast">COPIED!</div>
+
+<script>
+    let apps = JSON.parse(localStorage.getItem('js_auth_pro_v5')) || [];
+    let activeDelIdx = null;
+
+    function save() { localStorage.setItem('js_auth_pro_v5', JSON.stringify(apps)); }
+
+    function getIcon(name) {
+        return `https://logo.clearbit.com/${name.toLowerCase().replace(/\s+/g, '')}.com?size=100`;
+    }
+
+    // THIS IS THE ACTUAL CONNECT LOGIC
+    function connect() {
+        const name = document.getElementById('nameIn').value;
+        const rawKey = document.getElementById('keyIn').value;
+        
+        // Clean key: Remove spaces and make Uppercase (Required for Base32 connection)
+        const cleanKey = rawKey.replace(/\s+/g, '').toUpperCase();
+
+        if(name && cleanKey) {
+            try {
+                // Test if the key is a valid connection string
+                let test = new OTPAuth.TOTP({ secret: cleanKey });
+                test.generate();
+
+                apps.push({ name, key: cleanKey });
+                save(); render();
+                document.getElementById('nameIn').value = '';
+                document.getElementById('keyIn').value = '';
+            } catch(e) {
+                alert("Connection Failed: The setup key you entered is invalid. Please copy the full string from the website.");
+            }
+        }
+    }
+
+    function showModal(idx) {
+        activeDelIdx = idx;
+        document.getElementById('modalOverlay').style.display = 'flex';
+    }
+
+    function hideModal() {
+        document.getElementById('modalOverlay').style.display = 'none';
+        activeDelIdx = null;
+    }
+
+    document.getElementById('confirmYes').onclick = function() {
+        if(activeDelIdx !== null) {
+            apps.splice(activeDelIdx, 1);
+            save(); render(); hideModal();
+        }
+    };
+
+    function copy(code) {
+        navigator.clipboard.writeText(code);
+        const t = document.getElementById('toast');
+        t.style.display = 'block';
+        setTimeout(() => t.style.display = 'none', 1200);
+    }
+
+    function render() {
+        const list = document.getElementById('uiList');
+        list.innerHTML = '';
+        
+        // Use 30s for the real "Connect" handshake (standard for all apps)
+        const period = 30; 
+
+        apps.forEach((app, i) => {
+            try {
+                let totp = new OTPAuth.TOTP({ secret: app.key, digits: 6, period: period });
+                let code = totp.generate();
+                let remaining = period - (Math.floor(Date.now() / 1000) % period);
+                
+                // Progress bar goes UP (0% -> 100%)
+                let progress = ((period - remaining) / period) * 100;
+
+                const item = document.createElement('div');
+                item.className = 'item';
+                item.innerHTML = `
+                    <div class="icon-box">
+                        <img src="${getIcon(app.name)}" onerror="this.src='https://ui-avatars.com/api/?name=${app.name}&background=random'">
+                    </div>
+                    <div class="info" onclick="copy('${code}')">
+                        <h3 style="color:var(--green)">● Connected: ${app.name}</h3>
+                        <p>Expires in ${remaining}s</p>
+                    </div>
+                    <div class="otp-box" onclick="copy('${code}')">
+                        <div class="otp-val">${code}</div>
+                        <div class="track"><div class="fill" style="width: ${progress}%"></div></div>
+                    </div>
+                    <div class="trash" onclick="showModal(${i})">🗑</div>
+                `;
+                list.appendChild(item);
+            } catch(e) {}
+        });
+    }
+
+    setInterval(render, 1000);
+    render();
+</script>
+
+</body>
+</html>
